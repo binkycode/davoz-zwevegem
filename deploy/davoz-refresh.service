@@ -1,0 +1,10 @@
+[Unit]
+Description=Refresh the Davoz results site
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=oneshot
+User=frederic
+EnvironmentFile=/home/frederic/.config/davoz-refresh.env
+ExecStart=/bin/sh /home/frederic/davoz-refresh/davoz-refresh.sh

@@ -398,3 +398,11 @@ a.h2h-row:hover { color: var(--ink); border-color: var(--muted); }
 .team-seg { width: 100%; margin-bottom: 12px; }
 .team-seg button { flex: 1 1 0; padding: 0 6px; font-size: 1rem; }
 .tab-count { font-size: 0.8125rem; font-weight: 500; opacity: 0.75; margin-left: 2px; }
+
+/* ---- Weekend without matches, stale data and load errors ---- */
+.free-card { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.free-card p { margin: 0; }
+.free-last { margin: 0 4px -12px; }
+.updated.stale { color: #FFB37A; font-weight: 600; }
+.load-error { display: flex; flex-direction: column; gap: 12px; align-items: flex-start; }
+.load-error p { margin: 0; }

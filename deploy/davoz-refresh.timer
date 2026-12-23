@@ -1,0 +1,9 @@
+[Unit]
+Description=Refresh the Davoz results site: hourly, every 15 minutes on weekend match hours
+
+[Timer]
+OnCalendar=*-*-* *:00:00 Europe/Brussels
+OnCalendar=Sat,Sun *-*-* 10..22:15,30,45:00 Europe/Brussels
+
+[Install]
+WantedBy=timers.target

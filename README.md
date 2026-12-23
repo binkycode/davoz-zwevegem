@@ -31,6 +31,18 @@ Then open http://localhost:8765.
 2. In the repository: **Settings → Pages → Build and deployment → Source: GitHub Actions**.
 3. The workflow runs on every push and every hour; trigger it manually via **Actions → Publish site → Run workflow**.
 
+## Refresh on time from the Raspberry Pi
+
+GitHub often runs scheduled workflows hours late, even on match days. `deploy/` holds a systemd
+timer that starts the workflow from the Pi: every hour, and every 15 minutes on Saturday and Sunday
+between 10:00 and 23:00. GitHub's own schedule stays as a fallback.
+
+1. Create a fine-grained GitHub token for this repository only, with **Actions: Read and write**.
+2. On the Pi, put `DAVOZ_GITHUB_TOKEN=<token>` in `~/.config/davoz-refresh.env` (`chmod 600`).
+3. Copy `davoz-refresh.sh` to `~/davoz-refresh/`, and the `.service` and `.timer` files to
+   `/etc/systemd/system/`.
+4. Run `sudo systemctl daemon-reload && sudo systemctl enable --now davoz-refresh.timer`.
+
 ## Installable app and offline use
 
 The site is a Progressive Web App: `site/manifest.webmanifest` plus the icons in

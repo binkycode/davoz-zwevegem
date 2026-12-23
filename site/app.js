@@ -1,6 +1,6 @@
 'use strict';
 
-const state = { data: null, tab: null, week: 'dit', weetjesMode: 'club', weetjesTeam: null, favs: [], mijnKey: null, lastTab: 'weekend' };
+const state = { data: null, tab: null, week: null, weetjesMode: 'club', weetjesTeam: null, favs: [], mijnKey: null, lastTab: 'weekend' };
 
 // Favourite teams live only in this browser (no account, no cookies). Storage can be blocked
 // (private mode) or wiped; the site then simply works without favourites.
@@ -14,7 +14,9 @@ const STAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5l2.9 5
 const starButton = (t) => `<button type="button" class="star" data-fav="${esc(t.key)}" aria-pressed="${isFav(t)}" aria-label="Favoriet: ${esc(t.label)}" title="${isFav(t) ? 'Verwijder uit Mijn ploeg' : 'Zet bij Mijn ploeg'}">${STAR}</button>`;
 
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const today = new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date());
+const todayIso = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Europe/Brussels' }).format(new Date());
+// Updated when the app returns to the foreground: an installed app can stay open for days.
+let today = todayIso();
 const asDate = (iso) => new Date(`${iso}T12:00:00`);
 const fmt = (iso, opts) => new Intl.DateTimeFormat('nl-BE', opts).format(asDate(iso));
 const dayShort = (iso) => fmt(iso, { weekday: 'short' }).replace('.', '');
@@ -416,9 +418,10 @@ const nowTime = () => new Intl.DateTimeFormat('nl-BE', { timeZone: 'Europe/Bruss
 const dayTitle = (iso) => capital(fmt(iso, { weekday: 'long', day: 'numeric', month: 'long' }));
 
 // A weekend runs Friday to Sunday; from Monday on, "this weekend" is the coming one.
-function weekendDays(which) {
+// `offset` counts weeks from this weekend: -1 is the previous one, 1 the next.
+function weekendDays(offset) {
   const dow = new Date(`${today}T12:00:00Z`).getUTCDay();
-  const friday = addDays(today, (dow === 0 ? -2 : 5 - dow) + (which === 'volgend' ? 7 : 0));
+  const friday = addDays(today, (dow === 0 ? -2 : 5 - dow) + offset * 7);
   return [friday, addDays(friday, 1), addDays(friday, 2)];
 }
 
@@ -501,17 +504,49 @@ function hallGroup(hall, list) {
     </section>`;
 }
 
+const itemsOn = (days) => state.data.teams.flatMap((t) => t.matches.filter((m) => days.includes(m.date)).map((m) => ({ t, m })));
+
+// On Monday and Tuesday people look back at the results, so the page then opens on the previous weekend.
+function defaultWeek() {
+  const dow = new Date(`${today}T12:00:00Z`).getUTCDay();
+  return (dow === 1 || dow === 2) && itemsOn(weekendDays(-1)).length ? -1 : 0;
+}
+
+// Replaces the day lists when nobody plays: says when the next weekend with matches is.
+function freeWeekendCard(days, week) {
+  const winter = days[0].slice(5) >= '12-20' || days[0].slice(5) <= '01-05';
+  const heading = winter ? 'Winterstop' : 'Geen matchen dit weekend';
+  let next = null;
+  if (week >= 0) {
+    const later = state.data.teams.flatMap((t) => t.matches).filter((m) => !m.postponed && m.date > days[2]).map((m) => m.date).sort();
+    const isWeekend = (iso) => [0, 5, 6].includes(new Date(`${iso}T12:00:00Z`).getUTCDay());
+    next = later.find(isWeekend) ?? null;
+  }
+  let body = '<p class="muted">Er stonden geen wedstrijden op het programma.</p>';
+  if (next) {
+    const offset = Math.floor((asDate(next) - asDate(weekendDays(0)[0])) / 864e5 / 7 + 0.01);
+    const list = itemsOn(weekendDays(offset));
+    const home = list.filter((x) => x.m.usHome).length;
+    body = `<p>We spelen weer op ${esc(fmt(next, { weekday: 'long', day: 'numeric', month: 'long' }))}. Dat weekend: ${plural(list.length, 'wedstrijd', 'wedstrijden')}, ${home ? `${home} thuis` : 'allemaal op verplaatsing'}.</p>
+      <button type="button" class="btn" data-week="${offset}">Bekijk dat weekend</button>`;
+  } else if (week >= 0) body = '<p class="muted">Er zijn voorlopig geen weekendmatchen gepland.</p>';
+  return `<section class="card free-card" aria-labelledby="vrij"><h2 id="vrij" class="section-title">${heading}</h2>${body}</section>`;
+}
+
 function renderWeekend() {
-  const days = weekendDays(state.week);
-  const items = state.data.teams.flatMap((t) => t.matches.filter((m) => days.includes(m.date)).map((m) => ({ t, m })));
+  const week = state.week ?? defaultWeek();
+  const days = weekendDays(week);
+  const items = itemsOn(days);
+  // Matches from Monday to Thursday of the same week (the recreational team only plays then).
+  const midItems = itemsOn([-4, -3, -2, -1].map((n) => addDays(days[0], n)));
   const byTime = (a, b) => (a.m.time ?? '').localeCompare(b.m.time ?? '') || a.t.order - b.t.order;
   // Friday only shows up when somebody plays then.
   const shownDays = days.filter((d, i) => i > 0 || items.some((x) => x.m.date === d));
-  const title = state.week === 'dit' ? 'Dit weekend' : 'Volgend weekend';
+  const title = { '-1': 'Vorig weekend', 0: 'Dit weekend', 1: 'Volgend weekend' }[week] ?? `Weekend van ${dayLong(days[1])}`;
   document.title = `${title} — Davoz Zwevegem`;
 
-  const dayBlocks = shownDays.map((d) => {
-    const list = items.filter((x) => x.m.date === d).sort(byTime);
+  const dayBlock = (all) => (d) => {
+    const list = all.filter((x) => x.m.date === d).sort(byTime);
     const homeList = list.filter((x) => x.m.usHome);
     const awayList = list.filter((x) => !x.m.usHome);
     const halls = [...new Set(homeList.map((x) => x.m.hall))];
@@ -528,7 +563,17 @@ function renderWeekend() {
         <h2 class="wk-day-title" id="dag-${d}">${esc(dayTitle(d))}${list.length ? ` <span>${plural(list.length, 'wedstrijd', 'wedstrijden')}</span>` : ''}</h2>
         ${list.length ? halls.map((h) => hallGroup(h, homeList.filter((x) => x.m.hall === h))).join('') + away : '<p class="wk-empty">Geen wedstrijden.</p>'}
       </section>`;
-  }).join('');
+  };
+  const midBlocks = [...new Set(midItems.map((x) => x.m.date))].sort().map(dayBlock(midItems)).join('');
+  // Midweek matches come first while they are still to be played, afterwards below the weekend.
+  const midFirst = week === 0 && midItems.some((x) => x.m.date >= today);
+  let weekendBlocks = shownDays.map(dayBlock(items)).join('');
+  if (!items.length) {
+    weekendBlocks = freeWeekendCard(days, week);
+    const lastDate = week === 0 ? state.data.teams.flatMap((t) => t.matches).filter((m) => m.result && m.date < addDays(days[0], -4)).map((m) => m.date).sort().at(-1) : null;
+    if (lastDate) weekendBlocks += `<h2 class="group-title free-last">Laatste uitslagen</h2>${dayBlock(itemsOn([lastDate]).filter((x) => x.m.result))(lastDate)}`;
+  }
+  const dayBlocks = midFirst ? midBlocks + weekendBlocks : weekendBlocks + midBlocks;
 
   // Results once the weekend is under way, otherwise the programme.
   const home = items.filter((x) => x.m.usHome);
@@ -557,23 +602,22 @@ function renderWeekend() {
     <section class="wk-intro">
       <div>
         <span class="wk-range">${esc(rangeLabel(shownDays[0], days[2]))}</span>
-        <h1 class="wk-title">${title} bij Davoz</h1>
+        <h1 class="wk-title">${title}${week >= -1 && week <= 1 ? ' bij Davoz' : ''}</h1>
       </div>
       <div class="seg" role="group" aria-label="Kies een weekend">
-        <button type="button" data-week="dit" aria-pressed="${state.week === 'dit'}">Dit weekend</button>
-        <button type="button" data-week="volgend" aria-pressed="${state.week === 'volgend'}">Volgend weekend</button>
+        ${[[-1, 'Vorig'], [0, 'Dit'], [1, 'Volgend']].map(([n, label]) => `<button type="button" data-week="${n}" aria-pressed="${week === n}">${label}<span class="sr-only"> weekend</span></button>`).join('')}
       </div>
     </section>
-    ${favCard(items, title)}
+    ${favCard([...midItems, ...items], week >= -1 && week <= 1 ? title : 'dat weekend')}
     ${installCard()}
     <div class="layout">
       <div class="col-main wk-days">${dayBlocks}</div>
       <aside class="col-side">
-        <section class="wk-stats" aria-labelledby="wk-cijfers">
+        ${items.length ? `<section class="wk-stats" aria-labelledby="wk-cijfers">
           <h2 id="wk-cijfers">${title} in cijfers</h2>
           <div class="wk-stat-grid">${stats.map(([label, value]) => `<div><b>${value}</b><span>${esc(label)}</span></div>`).join('')}</div>
           <p>${esc(summary)}</p>
-        </section>
+        </section>` : ''}
         ${noHome}
         ${calendarCard(state.data.calendar, 'Altijd op de hoogte', 'Alle matchen van de club in je gsm-agenda. Wil je alleen je eigen ploeg? Open ze via Ploegen.', 'club', 'hele club')}
       </aside>
@@ -911,7 +955,14 @@ document.addEventListener('click', (e) => {
     if (t) trackEvent(`tab-${tab.dataset.tab}/${slug(t.label)}`, `${name}: ${t.label}`);
   }
   const week = e.target.closest('[data-week]');
-  if (week) { state.week = week.dataset.week; render(); if (week.dataset.week === 'volgend') trackEvent('weekend-volgend', 'Volgend weekend bekeken'); }
+  if (week) {
+    state.week = Number(week.dataset.week);
+    render();
+    document.querySelector(`.seg [data-week="${state.week}"]`)?.focus();
+    if (week.classList.contains('btn')) window.scrollTo(0, 0);
+    const label = { '-1': 'vorig', 0: 'dit', 1: 'volgend' }[state.week] ?? 'later';
+    trackEvent(`weekend-${label}`, `${capital(label)} weekend bekeken`);
+  }
   const mode = e.target.closest('[data-ft-mode]');
   if (mode) { state.weetjesMode = mode.dataset.ftMode; render(); if (mode.dataset.ftMode === 'team') trackEvent('weetjes-per-ploeg', 'Weetjes per ploeg bekeken'); }
   const tracked = e.target.closest('[data-track]');
@@ -927,7 +978,7 @@ document.addEventListener('click', (e) => {
 document.addEventListener('change', (e) => {
   if (e.target.id === 'ft-team') { state.weetjesTeam = e.target.value; render(); document.getElementById('ft-team')?.focus(); }
 });
-window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); });
+window.addEventListener('hashchange', () => { if (!state.data) return; render(); window.scrollTo(0, 0); });
 
 // ---- Installable app and offline use ------------------------------------------------------
 
@@ -975,16 +1026,67 @@ if (standalone) {
   } catch { /* no storage: skip the count */ }
 }
 
-fetch('data.json', { cache: 'no-cache' })
-  .then((r) => { if (!r.ok) throw new Error(r.status); return r.json(); })
-  .then((data) => {
+// ---- Loading and refreshing the data -----------------------------------------------------
+
+const REFRESH_AFTER = 5 * 60e3;
+let loadedAt = 0;
+let loading = false;
+
+// "Bijgewerkt 2 uur geleden"; warns when the data is over 3 hours old on a day with matches.
+function showUpdated() {
+  const el = document.getElementById('updated');
+  if (!state.data || !el) return;
+  const at = new Date(state.data.generatedAt);
+  const minutes = Math.max(0, Math.round((Date.now() - at) / 60e3));
+  const exact = at.toLocaleString('nl-BE', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Brussels' });
+  const ago = minutes < 2 ? 'net' : minutes < 60 ? `${minutes} min geleden` : minutes < 24 * 60 ? `${Math.floor(minutes / 60)} uur geleden` : exact;
+  const stale = minutes > 180 && state.data.teams.some((t) => t.matches.some((m) => m.date === today && !m.result && started(m)));
+  el.textContent = `Bijgewerkt ${ago}${stale ? ' · uitslagen kunnen achterlopen' : ''}`;
+  el.title = exact;
+  el.classList.toggle('stale', stale);
+}
+
+async function loadData() {
+  if (loading) return;
+  loading = true;
+  try {
+    const r = await fetch('data.json', { cache: 'no-cache' });
+    if (!r.ok) throw new Error(r.status);
+    const data = await r.json();
+    const first = !state.data;
+    const changed = first || data.generatedAt !== state.data.generatedAt;
     state.data = data;
-    const at = new Date(data.generatedAt);
-    document.getElementById('updated').textContent = `Bijgewerkt ${at.toLocaleString('nl-BE', { dateStyle: 'short', timeStyle: 'short', timeZone: 'Europe/Brussels' })}`;
+    loadedAt = Date.now();
     // The installed app opens on the favourite team; the website keeps the weekend as start page.
-    if (standalone && !location.hash && favTeams().length) history.replaceState(null, '', '#/mijn');
-    render();
-  })
-  .catch(() => {
-    document.getElementById('app').innerHTML = '<p class="empty">De uitslagen konden niet geladen worden. Probeer later opnieuw.</p>';
-  });
+    if (first && standalone && !location.hash && favTeams().length) history.replaceState(null, '', '#/mijn');
+    if (changed) render();
+  } catch {
+    // A failed refresh keeps the results already on screen.
+    if (!state.data) document.getElementById('app').innerHTML = '<div class="load-error"><p class="empty">De uitslagen konden niet geladen worden. Controleer je internetverbinding.</p><button type="button" class="btn" data-retry>Probeer opnieuw</button></div>';
+  } finally {
+    loading = false;
+    showUpdated();
+  }
+}
+
+function refreshIfOld() {
+  if (document.visibilityState !== 'visible') return;
+  const now = todayIso();
+  if (now !== today) {
+    today = now;
+    state.week = null;
+    if (state.data) render();
+  }
+  showUpdated();
+  if (Date.now() - loadedAt > REFRESH_AFTER) loadData();
+}
+document.addEventListener('visibilitychange', refreshIfOld);
+window.addEventListener('online', refreshIfOld);
+setInterval(refreshIfOld, 60e3);
+document.addEventListener('click', (e) => {
+  if (!e.target.closest('[data-retry]')) return;
+  document.getElementById('app').innerHTML = '<p class="loading">Uitslagen laden…</p>';
+  loadData();
+});
+
+loadData();
